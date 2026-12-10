@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../metaprogramming/general.hpp"
-#include "arithmetic.hpp"
+#include "../algorithm/arithmetic.hpp"
 #include <chrono> // steady_clock
 #include <numeric> // gcd
 
@@ -19,11 +19,11 @@ namespace aa {
 	// https://en.wikipedia.org/wiki/Linear_congruential_generator
 	// Parinktos konstantos priderintos darbui su moduliu 2^32 todėl T sakome, kad yra uint32_t.
 	template<std::unsigned_integral T = uint32_t, T A = 0x8088405, T C = 1>
-		requires (std::gcd(get_representable_values<T>(), C) == 1 && !remainder<4>(A - 1))
+		requires ((C == 1 || std::gcd(get_representable_values<T>(), C) == 1) && !remainder<4>(A - 1))
 	struct linear_congruential_generator {
 		// Member types
 		using result_type = T;
-		using modulus_type = next_unsigned_t<result_type>;
+		using modulus_type = next_int_t<result_type>;
 
 
 
@@ -31,7 +31,7 @@ namespace aa {
 		// https://cp-algorithms.com/algebra/module-inverse.html
 		// https://en.wikipedia.org/wiki/Euler%27s_totient_function
 		// https://en.wikipedia.org/wiki/Modular_multiplicative_inverse#Using_Euler's_theorem
-		static consteval modulus_type modulus() { return get_representable_values<result_type>(); }
+		static consteval uintmax_t modulus() { return get_representable_values<result_type>(); }
 		static consteval result_type multiplier() { return A; }
 		static consteval result_type increment() { return C; }
 		static consteval result_type inverse() { return pow(multiplier(), (modulus() >> 1) - 1); }
@@ -77,7 +77,8 @@ namespace aa {
 		// https://www.nayuki.io/page/fast-skipping-in-a-linear-congruential-generator
 		// https://docs.rs/randomize/2.2.2/src/randomize/lcg.rs.html#99-114
 		template<std::unsigned_integral U>
-		constexpr result_type jump(U n) {
+		constexpr result_type jump(U n)
+		{
 			result_type acc_mult = 1, acc_plus = 0,
 				cur_mult = multiplier(), cur_plus = increment();
 			do {
@@ -94,7 +95,8 @@ namespace aa {
 		}
 
 		// https://math.stackexchange.com/questions/2008585/computing-the-distance-between-two-linear-congruential-generator-states
-		constexpr result_type dist(const linear_congruential_generator o) const {
+		constexpr result_type dist(const linear_congruential_generator o) const
+		{
 			result_type d = 0, mask = 1, t_state = state,
 				cur_mult = multiplier(), cur_plus = increment();
 			do {

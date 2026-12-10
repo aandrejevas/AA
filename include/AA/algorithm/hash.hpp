@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../metaprogramming/general.hpp"
-#include "arithmetic.hpp"
+#include "../algorithm/arithmetic.hpp"
 
 
 
@@ -21,6 +21,7 @@ namespace aa {
 
 
 	template<size_t N, template<class> class H = std::hash>
+		requires (!!N)
 	struct mod_generic_hash {
 		template<hashable_by_template<H> T>
 		static constexpr size_t operator()(const T & t) {
@@ -44,28 +45,36 @@ namespace aa {
 
 		// GCC 16.1.0 BUG ICE: If we pass index as nttp to a lambda.
 		template<same_range_char_traits_as<traits_type> T>
-		static constexpr size_t operator()(const T & str) {
+		static constexpr size_t operator()(const T & str)
+		{
 			// size_t tipas, nes reikės lyginti su size_t tipo kintamuoju.
 			const size_t count = std_r::size(str);
 			const range_pointer_t<const T> str_data = std_r::data(str);
 
-			constexpr auto [...PARAMETER_INDEXES] = c<std::index_sequence_for<A...>>();
-			template for (constexpr size_t I : {PARAMETER_INDEXES...}) {
+			constexpr auto [...PARAMETER_INDEXES] = get_index_sequence<sizeof...(A)>();
+			template for (constexpr size_t I : {PARAMETER_INDEXES...})
+			{
 				if (count != get_tuple_size<t<A...[I]>>())
 					continue;
 
-				constexpr auto [...CHAR_INDEXES] = c<std::make_index_sequence<get_tuple_size<t<A...[I]>>()>>();
-				template for (constexpr size_t J : {CHAR_INDEXES...}) {
-					if (!traits_type::eq(str_data[J], c(get_element<J>(AA_EXPAND(A)[I]))))
-						break;
+				if constexpr (!get_tuple_size<t<A...[I]>>()) {
+					return I;
 
-					if constexpr (J == (get_tuple_size<t<A...[I]>>() - 1)) {
-						// invoke<get_call<I>()>(std::forward<F>(f));
-						return I;
+				} else {
+					constexpr auto [...CHAR_INDEXES] = get_index_sequence<get_tuple_size<t<A...[I]>>()>();
+					template for (constexpr size_t J : {CHAR_INDEXES...})
+					{
+						if (!traits_type::eq(str_data[J], c(get_element<J>(AA_EXPAND(A)[I]))))
+							break;
+
+						if constexpr (J == (get_tuple_size<t<A...[I]>>() - 1)) {
+							// invoke<get_call<I>()>(AA_FWD(f));
+							return I;
+						}
 					}
 				}
 			}
-			// invoke<get_call<max()>()>(std::forward<F>(f));
+			// invoke<get_call<max()>()>(AA_FWD(f));
 			return max();
 		}
 
@@ -90,11 +99,13 @@ namespace aa {
 	// Norint, kad klasė turėtų is_transparent, tai reikia turėti klasę, kuri turėtų tą esybę ir paveldėtų iš šios klasės.
 	struct string_equal_to {
 		template<class L, same_range_char_traits_as<range_char_traits_t<L>> R>
-		static constexpr bool operator()(const L & l, const R & r) {
+		static constexpr bool operator()(const L & l, const R & r)
+		{
 			// size_t tipas, nes compare tikisi tokio tipo parametro.
 			const size_t count = std_r::size(l);
-			return count == std_r::size(r) &&
-				!range_char_traits_t<L>::compare(std_r::data(l), std_r::data(r), count);
+
+			return count == std_r::size(r) && (count == 0 ||
+				!range_char_traits_t<L>::compare(std_r::data(l), std_r::data(r), count));
 		}
 	};
 

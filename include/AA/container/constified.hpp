@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../metaprogramming/general.hpp"
-#include "permit.hpp"
+#include "../container/permit.hpp"
 
 
 
@@ -9,13 +9,12 @@ namespace aa {
 
 	// Konkretus panaudojimas struktūros yra, sakykime turime globalų kintamąjį, bet jį inicializuojame tik vėliau ir po to jo nekeičiame. Tai ši klasė leidžia jį inicializuoti ir jei bus bandoma pakeisti tą kintamąjį vėliau, iškarto bus išeinama iš programos.
 	template<std::movable T,
-		cref_constructible_to<T> auto EMPTY = default_value,
-		class_like PREDICATE = equal_to<EMPTY>
+		clad_constructible_to<T> auto EMPTY = default_value,
+		invocable_like PREDICATE = equal_to<EMPTY>
 	>
-	struct constified : protected unit<T> {
+	struct constified : protected tuple_unit<T> {
 		// Member types
-		using typename unit<T>::tuple_type;
-		using unit_type = typename tuple_type::unit_type<0>;
+		using unit_type = tuple_unit<T>;
 		using typename unit_type::value_type,
 			typename unit_type::reference, typename unit_type::const_reference,
 			typename unit_type::pointer, typename unit_type::const_pointer;
@@ -38,7 +37,7 @@ namespace aa {
 
 	public:
 		constexpr bool has_ownership() const {
-			return !std::invoke(c<PREDICATE>(), unit_type::value);
+			return !greedy_invoke(c<PREDICATE>(), unit_type::value);
 		}
 
 		constexpr auto operator->() const {
@@ -67,28 +66,28 @@ namespace aa {
 		// Neturime funkcijos, kuri priimtų funkciją, nes su permit galime tą patį pasiekti ir nereikia kurti lambdos.
 		// Tikrinimai valueless ir valueful turi būti atlikti destruktoriuje, nes jei valueless tikrinimas bus atliktas konstruktoriuje, bus leidžiama tokia klaidinga elgsena: sukuriami du permits int objekto, praeina abu tikrinimai, kad objektas yra valueless, tada abu pakeičia reikšmę ir gale praeina abu tikrinimai, kad objektas yra valueful ir taip bus pakeistas du kartus int objektas.
 		constexpr auto acquire() & {
-			return permit{*this};
+			return permit{*this, empty_value()};
 		}
 
 		template<constructible_to<value_type> O = value_type>
 		constexpr const constified & operator=(O && other) & {
-			reset(std::forward<O>(other));
-			return *this;
+			return reset(AA_FWD(other));
 		}
 
 		template<class... A>
 			requires (std::constructible_from<value_type, A...>)
-		constexpr void reset(A &&... args) & {
+		constexpr const constified & reset(A &&... args) & {
 			assert_valueless();
-			std_r::construct_at(std::addressof(unit_type::value), std::forward<A>(args)...);
+			reconstruct_at(std::addressof(unit_type::value), AA_FWD(args)...);
 			assert_valueful();
+			return *this;
 		}
 
 
 
 		// Special member functions
 		// Neturime default konstruktoriaus, nes pradžioje neinicializavus lauko, joks vėliau daromas tikrinimas nebūtų racionalus.
-		constexpr constified() : tuple_type{empty_value()} {
+		constexpr constified() : unit_type{empty_value()} {
 			assert_valueless();
 		}
 

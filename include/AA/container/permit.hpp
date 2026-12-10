@@ -6,11 +6,10 @@
 
 namespace aa {
 
-	template<value_type_movable ACQUIRER>
-	struct permit : unit<value_type_in_use_t<ACQUIRER>> {
+	template<value_type_forwardable ACQUIRER>
+	struct permit : tuple_unit<value_type_in_use_t<ACQUIRER>> {
 		// Member types
-		using typename unit<value_type_in_use_t<ACQUIRER>>::tuple_type;
-		using unit_type = typename tuple_type::unit_type<0>;
+		using unit_type = tuple_unit<value_type_in_use_t<ACQUIRER>>;
 		using typename unit_type::value_type,
 			typename unit_type::reference, typename unit_type::const_reference,
 			typename unit_type::pointer, typename unit_type::const_pointer;
@@ -41,7 +40,11 @@ namespace aa {
 
 
 		// Special member functions
-		constexpr permit(ACQUIRER & a) : tuple_type{ACQUIRER::empty_value()}, acquirer{a} {}
+		constexpr permit(permit &&) = delete;
+
+		template<class... A>
+			requires (constructible_from_smth<value_type, A...>)
+		constexpr permit(ACQUIRER & a, A &&... args) : unit_type{AA_FWD(args)...}, acquirer{a} {}
 
 		constexpr ~permit() {
 			acquirer.reset(std::move(unit_type::value));

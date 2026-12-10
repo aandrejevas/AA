@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../metaprogramming/general.hpp"
-#include "permit.hpp"
+#include "../container/permit.hpp"
 
 
 
@@ -14,15 +14,14 @@ namespace aa {
 	//
 	// Internal object not movable or changeable from outside bc it is a managed object and first it has to be run through the deleter and then it can be initialized to a new state.
 	template<
-		class_like DELETER,
-		wo_cv_movable T = std::remove_reference_t<function_argument_t<DELETER>>,
-		cref_constructible_to<T> auto EMPTY = default_value,
-		class_like PREDICATE = equal_to<EMPTY>
+		invocable_like DELETER,
+		free_movable T = std::remove_reference_t<function_argument_t<DELETER>>,
+		clad_constructible_to<T> auto EMPTY = default_value,
+		invocable_like PREDICATE = equal_to<EMPTY>
 	>
-	struct managed : protected unit<T> {
+	struct managed : protected tuple_unit<T> {
 		// Member types
-		using typename unit<T>::tuple_type;
-		using unit_type = typename tuple_type::unit_type<0>;
+		using unit_type = tuple_unit<T>;
 		using typename unit_type::value_type,
 			typename unit_type::reference, typename unit_type::const_reference,
 			typename unit_type::pointer, typename unit_type::const_pointer;
@@ -33,7 +32,7 @@ namespace aa {
 
 		// Observers
 		constexpr bool has_ownership() const {
-			return !greedy_invoke(c<PREDICATE>(), as<unit_type>(*this)());
+			return !greedy_invoke(c<PREDICATE>(), unit_type::value);
 		}
 
 		constexpr auto operator->() const {
@@ -60,50 +59,46 @@ namespace aa {
 
 		// Modifiers
 		constexpr auto acquire() & {
-			return permit{*this};
+			return permit{*this, empty_value()};
 		}
 
-		template<constructible_to<value_type> U = value_type, class... A>
-			requires (not_const<value_type>)
-		constexpr void reset(U && u, A &&... args) & {
-			if (has_ownership()) {
-				greedy_invoke(c<DELETER>(), std::as_const(unit_type::value), std::forward<A>(args)...);
+		template<bool CHECKED = true, constructible_to<value_type> U = value_type, class... A>
+			requires (not_cvr<value_type>)
+		constexpr void reset(U && u, A &&... args) &
+		{
+			if constexpr (CHECKED) {
+				if (!has_ownership()) goto SKIP_DELETION;
 			}
 
-			std_r::construct_at(std::addressof(unit_type::value), std::forward<U>(u));
+			greedy_invoke(c<DELETER>(), std::as_const(unit_type::value), AA_FWD(args)...);
+
+		SKIP_DELETION:
+			reconstruct_at(std::addressof(unit_type::value), AA_FWD(u));
 		}
 
-		template<constructible_to<value_type> U = value_type, class... A>
-			requires (not_const<value_type>)
-		constexpr void reset_unchecked(U && u, A &&... args) & {
-			greedy_invoke(c<DELETER>(), std::as_const(unit_type::value), std::forward<A>(args)...);
-
-			std_r::construct_at(std::addressof(unit_type::value), std::forward<U>(u));
-		}
-
-		template<class... A>
-		constexpr void unset(A &&... args) & {
-			if (has_ownership()) {
-				unset_unchecked(std::forward<A>(args)...);
+		// A ne forwardable, nes nebūtinai A turi būti move_constructible, gal kadangi references perduodame, net nerekia, kad kažkaip argumentai būtų sukonstruojami.
+		template<bool CHECKED = true, class... A>
+		constexpr void unset(A &&... args) &
+		{
+			if constexpr (CHECKED) {
+				if (!has_ownership()) return;
 			}
-		}
 
-		template<class... A>
-		constexpr void unset_unchecked(A &&... args) & {
-			greedy_invoke(c<DELETER>(), as<unit_type>(*this)(), std::forward<A>(args)...);
+			greedy_invoke(c<DELETER>(), std::as_const(unit_type::value), AA_FWD(args)...);
 
-			if constexpr (not_const<value_type>) {
-				std_r::construct_at(std::addressof(unit_type::value), empty_value());
+			if constexpr (not_cvr<value_type>) {
+				reconstruct_at(std::addressof(unit_type::value), empty_value());
 			}
 		}
 
-		constexpr managed & operator=(managed && o) & {
-			std_r::destroy_at(this);
-			return *std_r::construct_at(this, std::move(o));
+		constexpr managed & operator=(managed && o) &
+		{
+			return *reconstruct_at(this, std::move(o));
 		}
 
 		// Būtina turėti tokią funkciją, nes nėra kito būdo kaip gauti mutable reikšmę, jei ją reiktų paduoti į funkciją, kuri tikisi tokios reikšmės.
-		constexpr value_type release() && {
+		constexpr value_type release() &&
+		{
 			return std::exchange(unit_type::value, empty_value());
 		}
 
@@ -111,9 +106,9 @@ namespace aa {
 
 		// Special member functions
 		template<constructible_to<value_type> U = value_type>
-		constexpr managed(U && u = empty_value()) : tuple_type{std::forward<U>(u)} {}
+		constexpr managed(U && u = empty_value()) : unit_type{AA_FWD(u)} {}
 
-		constexpr managed(managed && o) : tuple_type{std::move(o).release()} {}
+		constexpr managed(managed && o) : unit_type{std::move(o).release()} {}
 
 		constexpr ~managed() {
 			unset();
@@ -134,7 +129,7 @@ namespace aa {
 	template<pointer_like T>
 	using managed_by_new = managed<std::default_delete<std::remove_pointer_t<T>>, T>;
 
-	template<class_like ALLOC>
+	template<allocator_like ALLOC>
 	using managed_by_allocator = managed<default_deallocate<ALLOC>, pointer_in_use_t<default_deallocate<ALLOC>>>;
 
 }

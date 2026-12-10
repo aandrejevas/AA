@@ -2,6 +2,7 @@
 
 #include "../metaprogramming/general.hpp"
 #include "../container/fixed_array.hpp"
+#include "../container/non_invalid.hpp"
 
 
 
@@ -10,7 +11,7 @@ namespace aa {
 	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p0843r14.html
 	// https://en.wikipedia.org/wiki/Dynamic_array
 	// Negali būti tuple like, nes kinta kiek masyvo elementų yra "naudojama".
-	template<not_cref T, class_like ALLOC = nothrow_allocator<T>>
+	template<std::movable T, allocator_like ALLOC = nothrow_allocator<T>>
 	struct fixed_vector : fixed_array<T, ALLOC> {
 		// Member types
 		using base_type = fixed_array<T, ALLOC>;
@@ -40,10 +41,15 @@ namespace aa {
 		// modify one back
 		// Neišeina emplace_back ir push_back apjungti, nes įsivaizduokime tokį scenarijų, visi masyvo elementai
 		// pradžioje sukonstruojami ir mes norime tiesiog rodyklę pastumti, emplace_back iš naujo sukonstruotų elementą.
-		template<class... A>
+		template<bool CHECKED = true, class... A>
 			requires (std::constructible_from<value_type, A...>)
-		constexpr iterator emplace_back(A &&... args) {
-			return ptr_to_back = std_r::construct_at(this->mut_next_back(), std::forward<A>(args)...);
+		constexpr iterator emplace_back(A &&... args)
+		{
+			// TODO: std::bind_front does not work here, why?
+			if (!verify<CHECKED>([&] { return !this->full(); }))
+				return nullptr;
+
+			return ptr_to_back = std_r::construct_at(this->mut_next_back(), AA_FWD(args)...);
 		}
 
 		// modify one anywhere
@@ -52,34 +58,47 @@ namespace aa {
 		// template<class... A>
 		// 	requires (std::constructible_from<value_type, A...>)
 		// constexpr iterator emplace(const iterator pos, A &&... args) {
-		// 	return std_r::construct_at(push(pos), std::forward<A>(args)...);
+		// 	return std_r::construct_at(push(pos), AA_FWD(args)...);
 		// }
 
 		// fast-modify one anywhere
-		template<class... A>
+		template<bool CHECKED = true, class... A>
 			requires (std::constructible_from<value_type, A...>)
-		constexpr iterator fast_emplace(const iterator pos, A &&... args) {
-			emplace_back(std::move(*pos));
-			*pos = value_type{std::forward<A>(args)...};
-			return pos;
+		constexpr iterator fast_emplace(const non_null<iterator> pos, A &&... args)
+		{
+			const const_iterator end = this->next_back();
+			if (!verify<CHECKED>([&] { return this->data_front() <= pos && pos <= end; }))
+				return nullptr;
+
+			if (pos == end) {
+				return emplace_back<CHECKED>(AA_FWD(args)...);
+			}
+
+			if (emplace_back<CHECKED>(std::move(*pos)) == nullptr) {
+				return nullptr;
+			}
+			return reconstruct_at(pos, AA_FWD(args)...);
 		}
 #pragma endregion
 
 #pragma region // modify many back
 		template<bool CHECKED = true>
-		constexpr iterator pop_back(const size_type count = 1) {
+		constexpr iterator pop_back(const non_zero<size_type> count = 1uz)
+		{
 			return ptr_to_back = std_r::destroy(std::reverse_iterator{this->mut_next_back()}, std::reverse_iterator{
-				get_prev(this->next_back(), sign(count), this->template prev_front<CHECKED>())}).base() - 1;
+				get_prev(this->next_back(), count, this->template prev_front<CHECKED>())}).base() - 1;
 		}
 
 		template<bool CHECKED = true>
-		constexpr iterator push_back(const size_type count = 1) {
+		constexpr iterator push_back(const non_zero<size_type> count = 1uz)
+		{
 			return ptr_to_back = std_r::uninitialized_default_construct(this->mut_next_back(),
-				get_next(this->next_back(), sign(count), this->template next_tail<CHECKED>())) - 1;
+				get_next(this->next_back(), count, this->template next_tail<CHECKED>())) - 1;
 		}
 
 		template<bool CHECKED = true, std_r::input_range R>
-		constexpr iterator emplace_back_range(R && r) {
+		constexpr iterator emplace_back_range(R && r)
+		{
 			return ptr_to_back = std_r::uninitialized_copy(r,
 				std_r::subrange{this->mut_next_back(), this->template next_tail<CHECKED>()}).out - 1;
 		}
@@ -107,10 +126,16 @@ namespace aa {
 		// 	return pos;
 		// }
 
-		constexpr iterator pop(const iterator pos, const size_type count = 1) {
-			std_r::move(pos + count, this->next_back(), pos);
-			pop_back(count);
-			return pos;
+		template<bool CHECKED = true>
+		constexpr iterator pop(const non_null<iterator> pos, const non_zero<size_type> count = 1uz)
+		{
+			const iterator src_beg = pos + count;
+			const const_iterator src_end = this->next_back();
+			if (!verify<CHECKED>([&] { return this->data_front() <= pos && src_beg <= src_end; }))
+				return nullptr;
+
+			std_r::move(src_beg, src_end, pos.get());
+			return pop_back(count);
 		}
 
 		// template<sized_input_range R>
@@ -121,10 +146,17 @@ namespace aa {
 #pragma endregion
 
 #pragma region // fast-modify many anywhere
-		constexpr iterator fast_pop(const iterator pos, const size_type count = 1) {
-			std_r::move(this->mut_next_back() - count, this->next_back(), pos);
-			pop_back(count);
-			return pos;
+		template<bool CHECKED = true>
+		constexpr iterator fast_pop(const non_null<iterator> pos, const non_zero<size_type> count = 1uz)
+		{
+			const iterator src_beg = this->mut_next_back() - count;
+			if (!verify<CHECKED>([&] { return this->data_front() <= pos && pos <= src_beg; }))
+				return nullptr;
+
+			if (src_beg != pos) {
+				std_r::move(src_beg, this->next_back(), pos.get());
+			}
+			return pop_back(count);
 		}
 
 		// template<sized_input_range R>
@@ -139,7 +171,7 @@ namespace aa {
 		// template<class... A>
 		// 	requires (std::constructible_from<value_type, A...>)
 		// constexpr iterator assign(A &&... args) {
-		// 	return std_r::construct_at(resize(this->data()), std::forward<A>(args)...);
+		// 	return std_r::construct_at(resize(this->data()), AA_FWD(args)...);
 		// }
 
 		// template<std_r::input_range R>
@@ -153,8 +185,7 @@ namespace aa {
 		// }
 
 		constexpr fixed_vector & operator=(fixed_vector && a) & {
-			std_r::destroy_at(this);
-			return *std_r::construct_at(this, std::move(a));
+			return *reconstruct_at(this, std::move(a));
 		}
 
 
@@ -171,21 +202,25 @@ namespace aa {
 		// Negalime turėti konstruktoriaus, kuris priimtų rodyklę, nes
 		// tik po konstruktoriaus įvykdymo galima gauti rodykles.
 		template<bool CHECKED = true>
-		constexpr fixed_vector(const size_type s, const size_type count = 0, constant<CHECKED> = default_value)
-			: base_type{std::allocator_arg, s}
+		constexpr fixed_vector(const size_type s, const size_type count = 0uz, constant<CHECKED> = default_value)
+			: base_type{c<allocator_type>().allocate_at_least(s)}
 		{
-			ptr_to_back = std_r::uninitialized_default_construct(this->data(),
-				get_next(std::as_const(*this).data(), sign(count), this->template next_tail<CHECKED>())) - 1;
+			ptr_to_back = this->has_ownership()
+				? std_r::uninitialized_default_construct(this->mut_data_front(),
+					get_next(this->data_front(), count, this->template next_tail<CHECKED>())) - 1
+				: default_value;
 		}
 
 		// Nereikia konstruktoriaus, kuriame būtų naudojama fill, nes šį funkcionalumą
 		// galima simuliuoti naudojant šį konstruktorių pavyzdžiui su repeat_view.
 		template<bool CHECKED = true, std_r::input_range R>
 		constexpr fixed_vector(const size_type s, R && r, constant<CHECKED> = default_value)
-			: base_type{std::allocator_arg, s}
+			: base_type{c<allocator_type>().allocate_at_least(s)}
 		{
-			ptr_to_back = std_r::uninitialized_copy(r,
-				std_r::subrange{this->data(), this->template next_tail<CHECKED>()}).out - 1;
+			ptr_to_back = this->has_ownership()
+				? std_r::uninitialized_copy(r,
+					std_r::subrange{this->mut_data_front(), this->template next_tail<CHECKED>()}).out - 1
+				: default_value;
 		}
 
 		constexpr ~fixed_vector() {

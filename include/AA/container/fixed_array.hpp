@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../metaprogramming/general.hpp"
-#include "managed.hpp"
-#include "nothrow_allocator.hpp"
+#include "../container/managed.hpp"
+#include "../container/nothrow_allocator.hpp"
 #include <memory_resource>
 
 
@@ -15,7 +15,7 @@ namespace aa {
 	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p0401r6.html
 	// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/p0316r0.html
 	// https://en.wikipedia.org/wiki/Array_data_structure
-	template<not_cref T, class_like ALLOC = nothrow_allocator<T>>
+	template<not_cvr_forwardable T, allocator_like ALLOC = nothrow_allocator<T>>
 	struct fixed_array {
 		// Member types
 		using value_type = T;
@@ -40,18 +40,22 @@ namespace aa {
 		// Gražiname const_pointer, nes taip uždraudžiame keitimą atminties, kuri nepriklauso konteineriui ir todėl, kad negalėtume paduoti gražinamos rodyklės į fixed_vector metodus.
 		template<bool CHECKED = true>
 		constexpr auto prev_front(this const auto & self) {
-			if constexpr (!CHECKED) return negative_infinity; else return		self.data() - 1;
+			if constexpr (!CHECKED) return negative_infinity; else return		self.data_front() - 1;
 		}
 
 		constexpr auto data(this auto && self) { return				std::addressof(self.front()); }
 		constexpr auto begin(this auto && self) { return			std::addressof(self.front()); }
+		constexpr const_pointer data_front(this const auto & self) { return	std::addressof(self.front()); }
+		constexpr pointer mut_data_front(this auto & self) { return			std::addressof(self.front()); }
 
-		constexpr auto data_back(this auto && self) { return		std::addressof(self.back()); }
+		constexpr const_pointer data_back(this const auto & self) { return	std::addressof(self.back()); }
+		constexpr pointer mut_data_back(this auto & self) { return			std::addressof(self.back()); }
 
 		constexpr const_pointer next_back(this const auto & self) { return		self.data_back() + 1; }
 		constexpr const_pointer end(this const auto & self) { return			self.data_back() + 1; }
 
-		constexpr auto data_tail(this auto && self) { return		std::addressof(self.tail()); }
+		constexpr const_pointer data_tail(this const auto & self) { return	std::addressof(self.tail()); }
+		constexpr pointer mut_data_tail(this auto & self) { return			std::addressof(self.tail()); }
 
 		template<bool CHECKED = true>
 		constexpr auto next_tail(this const auto & self) {
@@ -59,9 +63,9 @@ namespace aa {
 		}
 
 	protected:
-		constexpr pointer mut_prev_front(this auto & self) { return				self.data() - 1; }
-		constexpr pointer mut_next_back(this auto & self) { return				self.data_back() + 1; }
-		constexpr pointer mut_next_tail(this auto & self) { return				self.data_tail() + 1; }
+		constexpr pointer mut_prev_front(this auto & self) { return				self.mut_data_front() - 1; }
+		constexpr pointer mut_next_back(this auto & self) { return				self.mut_data_back() + 1; }
+		constexpr pointer mut_next_tail(this auto & self) { return				self.mut_data_tail() + 1; }
 
 	public:
 		template<class S>
@@ -83,22 +87,22 @@ namespace aa {
 
 		// Capacity
 		constexpr bool empty(this const auto & self) { return self.data_back() == self.prev_front(); }
-		constexpr bool single(this const auto & self) { return self.data_back() == self.data(); }
+		constexpr bool single(this const auto & self) { return self.data_back() == self.data_front(); }
 		constexpr bool full(this const auto & self) { return self.data_back() == self.data_tail(); }
 
 		constexpr size_type size(this const auto & self) { return unsign(self.data_back() - self.prev_front()); }
-		constexpr size_type back_index(this const auto & self) { return unsign(self.data_back() - self.data()); }
+		constexpr size_type back_index(this const auto & self) { return unsign(self.data_back() - self.data_front()); }
 
 		constexpr size_type capacity(this const auto & self) { return unsign(self.data_tail() - self.prev_front()); }
-		constexpr size_type tail_index(this const auto & self) { return unsign(self.data_tail() - self.data()); }
+		constexpr size_type tail_index(this const auto & self) { return unsign(self.data_tail() - self.data_front()); }
 		// Galėtume neturėti šio metodo, nes gražinamos reikšmės yra pasiekiamos per konstantą tai
 		// neprarastume greitaveikos, bet turime juos dėl įsivaizduojamo patogumo.
 
 		// capacity - size
 		constexpr size_type space(this const auto & self) { return unsign(self.data_tail() - self.data_back()); }
 
-		static consteval size_type max_size() { return difference_type{numeric_max}; }
-		static consteval size_type min_size() { return numeric_min; }
+		static consteval size_type max_capacity() { return c<allocator_type>().max_size(); }
+		static consteval size_type min_capacity() { return c<allocator_type>().min_size(); }
 
 		constexpr bool has_ownership() const {
 			return ptr_to_front.has_ownership();
@@ -111,23 +115,29 @@ namespace aa {
 		// Šios klasės specialūs metodai yra ištrinti dėl unique_ptr naudojimo.
 		// https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3812r0.html
 		constexpr fixed_array & operator=(fixed_array && o) & {
-			std_r::destroy_at(this);
-			return *std_r::construct_at(this, std::move(o));
+			return *reconstruct_at(this, std::move(o));
 		}
 
 
 
 		// Special member functions
 	protected:
-		constexpr void destruct(this auto & self) {
+		constexpr void destruct(this auto & self)
+		{
 			if (self.has_ownership()) {
 				std_r::destroy(self);
-				self.ptr_to_front.unset_unchecked(self.capacity());
+				if constexpr (unary_deallocate_exists<allocator_type>) {
+					self.ptr_to_front.template unset<false>();
+				} else {
+					self.ptr_to_front.template unset<false>(self.capacity());
+				}
 			}
 		}
 
-		constexpr fixed_array(std::allocator_arg_t, const size_type size)
-			: ptr_to_front{c<allocator_type>().allocate(size)}, ptr_to_tail{(ptr_to_front - 1) + size} {}
+		constexpr fixed_array(const std::allocation_result<pointer> r)
+			: ptr_to_front{r.ptr}
+			, ptr_to_tail{!!r.ptr ? ((r.ptr - 1) + r.count) : r.ptr}
+		{}
 
 	public:
 		// Reikia tokio konstruktoriaus, nes gal norės naudotojas vėliau daryti construct_at ant šito objekto. Tuščia būsena taip pat gaunama po move.
@@ -140,9 +150,11 @@ namespace aa {
 
 		// Nenaudojame std::allocator, nes klasė neturi atminties išskyrimo funkcijų, kurios nemestų išimčių.
 		constexpr fixed_array(const size_type size)
-			: fixed_array{std::allocator_arg, size}
+			: fixed_array{c<allocator_type>().allocate_at_least(size)}
 		{
-			std_r::uninitialized_default_construct(*this);
+			if (has_ownership()) {
+				std_r::uninitialized_default_construct(*this);
+			}
 		}
 
 		constexpr ~fixed_array() {

@@ -13,11 +13,10 @@ namespace aa {
 	// };
 	// https://devblogs.microsoft.com/oldnewthing/20230612-00/?p=108329
 	// Laikome konstantą, nes kintamojo nėra prasmės laikyti šioje klasėje, tokiu atveju reikėtų šios klasės nenaudoti.
-	template<not_const_not_movable T>
-	struct made : unit<const T> {
+	template<not_cvr_not_forwardable T>
+	struct made : tuple_unit<const T> {
 		// Member types
-		using typename unit<const T>::tuple_type;
-		using unit_type = typename tuple_type::unit_type<0>;
+		using unit_type = tuple_unit<const T>;
 		using typename unit_type::value_type,
 			typename unit_type::reference, typename unit_type::const_reference,
 			typename unit_type::pointer, typename unit_type::const_pointer;
@@ -50,12 +49,13 @@ namespace aa {
 		// Special member functions
 		template<std::invocable<reference> F>
 		constexpr made(F && f) {
-			std::invoke(std::forward<F>(f), unit_type::value);
+			std::invoke(AA_FWD(f), unit_type::value);
 		}
 
-		template<std::invocable<reference> F, constructible_to<value_type> U = value_type>
-		constexpr made(F && f, U && u) : tuple_type{std::forward<U>(u)} {
-			std::invoke(std::forward<F>(f), unit_type::value);
+		template<std::invocable<reference> F, class... A>
+			requires (constructible_from_smth<value_type, A...>)
+		constexpr made(F && f, A &&... args) : unit_type{AA_FWD(args)...} {
+			std::invoke(AA_FWD(f), unit_type::value);
 		}
 	};
 
